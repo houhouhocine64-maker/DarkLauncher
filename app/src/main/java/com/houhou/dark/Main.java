@@ -27,6 +27,22 @@ public class Main extends Activity {
   JSONObject timings;
   static final String[] PRAYERS = {"Fajr","Dhuhr","Asr","Maghrib","Isha"}, AR = {"الفجر","الظهر","العصر","المغرب","العشاء"};
 
+  static String L(Context c, String ar, String en, String fr) {
+    String l = c.getSharedPreferences("s", 0).getString("lang", "ar");
+    return l.equals("en") ? en : l.equals("fr") ? fr : ar;
+  }
+  String tr(String ar, String en, String fr) { return L(this, ar, en, fr); }
+  static String prayer(Context c, String key) {
+    int i = Arrays.asList(PRAYERS).indexOf(key);
+    return i < 0 ? "" : L(c, AR[i], key, new String[]{"Fajr","Dhohr","Asr","Maghreb","Icha"}[i]);
+  }
+  static File find(File dir, String ext) {
+    File[] all = dir.listFiles(); if (all == null) return null;
+    Arrays.sort(all);
+    for (File f : all) if (f.isFile() && f.getName().toLowerCase().matches(".*\\.(" + ext + ")")) return f;
+    return null;
+  }
+
   int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density); }
 
   @Override public void onCreate(Bundle b) {
@@ -38,7 +54,7 @@ public class Main extends Activity {
     image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
     video = new VideoView(this); video.setFocusable(false);
     video.setOnPreparedListener(m -> { m.setLooping(true); m.setVolume(0, 0); });
-    video.setOnErrorListener((m, a, c) -> { video.setVisibility(View.GONE); return true; });
+    video.setOnErrorListener((m, a, c) -> { video.setVisibility(View.GONE); toast(tr("تعذر تشغيل الفيديو", "Cannot play this video", "Lecture vidéo impossible")); return true; });
     dim = new View(this);
     root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
     root.addView(image, -1, -1); root.addView(dim, -1, -1);
@@ -86,7 +102,7 @@ public class Main extends Activity {
     LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-2, -2); l.leftMargin = dp(12); parent.addView(v, l);
   }
 
-  void open(Intent i) { try { startActivity(i); } catch (Exception e) { toast("غير متوفر على هذا الجهاز"); } }
+  void open(Intent i) { try { startActivity(i); } catch (Exception e) { toast(tr("غير متوفر على هذا الجهاز", "Not available on this device", "Non disponible sur cet appareil")); } }
   void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
   List<String> list(String key) { List<String> l = new ArrayList<>(); for (String s : p.getString(key, "").split("\n")) if (!s.isEmpty()) l.add(s); return l; }
@@ -119,7 +135,7 @@ public class Main extends Activity {
       } catch (Exception ignored) {}
     }
     TextView plus = text(30); plus.setText("+"); plus.setGravity(Gravity.CENTER);
-    style(plus, "إضافة تطبيق", 0xFF8090A0); plus.setOnClickListener(x -> add());
+    style(plus, tr("إضافة تطبيق", "Add app", "Ajouter une appli"), 0xFF8090A0); plus.setOnClickListener(x -> add());
     if (row.getChildCount() > 0) ((ViewGroup)row.getChildAt(Math.max(0, Math.min(focus, row.getChildCount() - 1)))).getChildAt(1).requestFocus();
   }
 
@@ -170,13 +186,16 @@ public class Main extends Activity {
   }
 
   void background() {
-    String mode = p.getString("bg", "dynamic"); File dir = dir();
-    File img = new File(dir, "bg.jpg"), vid = new File(dir, "bg.mp4");
+    String mode = p.getString("bg", "auto");
+    File img = find(dir(), "jpg|jpeg|png|webp"), vid = find(dir(), "mp4|mkv|webm|mov");
+    if (mode.equals("auto")) mode = vid != null ? "video" : img != null ? "image" : "dynamic";
     image.setVisibility(View.GONE); video.setVisibility(View.GONE); video.stopPlayback();
-    if (mode.equals("image") && img.exists()) {
-      BitmapFactory.Options o = new BitmapFactory.Options(); o.inSampleSize = 2;
+    if (mode.equals("image") && img != null) {
+      BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true; BitmapFactory.decodeFile(img.getPath(), o);
+      o.inSampleSize = Math.max(1, o.outWidth / 1920); o.inJustDecodeBounds = false;
       image.setImageBitmap(BitmapFactory.decodeFile(img.getPath(), o)); image.setVisibility(View.VISIBLE);
-    } else if (mode.equals("video") && vid.exists()) { video.setVisibility(View.VISIBLE); video.setVideoPath(vid.getPath()); video.start(); }
+    } else if (mode.equals("video") && vid != null) { video.setVisibility(View.VISIBLE); video.setVideoPath(vid.getPath()); video.start(); }
+    else if (!mode.equals("dynamic")) toast(tr("لا يوجد ملف في /sdcard/DarkLauncher أو لم تسمح بالوصول", "No file in /sdcard/DarkLauncher, or access not allowed", "Aucun fichier dans /sdcard/DarkLauncher, ou accès refusé"));
     if (Build.VERSION.SDK_INT >= 31) { int r = p.getInt("blur", 0); image.setRenderEffect(r == 0 ? null : RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)); }
     dim.setBackgroundColor(Color.argb(p.getInt("dim", 20) * 255 / 100, 0, 0, 0));
   }
@@ -184,20 +203,20 @@ public class Main extends Activity {
   void choose(String title, String[] items, DialogInterface.OnClickListener c) { new AlertDialog.Builder(this).setTitle(title).setItems(items, c).show(); }
 
   void menu(String pkg, String name) {
-    choose(name, new String[]{"نقل لليسار", "نقل لليمين", "إخفاء", "إزالة من المفضلة", "إلغاء التثبيت", "مسح الكاش"}, (d, w) -> {
+    choose(name, new String[]{tr("نقل لليسار", "Move left", "Déplacer à gauche"), tr("نقل لليمين", "Move right", "Déplacer à droite"), tr("إخفاء", "Hide", "Masquer"), tr("إزالة من المفضلة", "Remove from favorites", "Retirer des favoris"), tr("إلغاء التثبيت", "Uninstall", "Désinstaller"), tr("مسح الكاش", "Clear cache", "Vider le cache")}, (d, w) -> {
       List<String> f = list("fav"); int i = f.indexOf(pkg);
       if (w < 2) { int j = i + (w == 0 ? -1 : 1); if (j >= 0 && j < f.size()) { Collections.swap(f, i, j); save("fav", f); apps(j); } }
       else if (w == 2) { List<String> x = list("hidden"); x.add(pkg); save("hidden", x); apps(i); }
       else if (w == 3) { f.remove(pkg); save("fav", f); apps(i); }
       else if (w == 4) open(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
-      else { toast("اختر: مسح ذاكرة التخزين المؤقت"); open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))); }
+      else { toast(tr("اختر: مسح ذاكرة التخزين المؤقت", "Choose: Clear cache", "Choisissez : Vider le cache")); open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))); }
     });
   }
 
   void add() {
     Map<String,String> all = installed(); all.keySet().removeAll(list("fav")); all.keySet().removeAll(list("hidden"));
     List<String> keys = new ArrayList<>(all.keySet());
-    choose("إضافة إلى المفضلة", all.values().toArray(new String[0]), (d, w) -> { List<String> f = list("fav"); f.add(keys.get(w)); save("fav", f); apps(f.size() - 1); });
+    choose(tr("إضافة إلى المفضلة", "Add to favorites", "Ajouter aux favoris"), all.values().toArray(new String[0]), (d, w) -> { List<String> f = list("fav"); f.add(keys.get(w)); save("fav", f); apps(f.size() - 1); });
   }
 
   int next(String key, int def, int... values) {
@@ -206,31 +225,45 @@ public class Main extends Activity {
   }
 
   void settings() {
-    choose("إعدادات اللانشر", new String[]{
-      "تكبير الفوكيس: " + p.getInt("focus", 120) + "%", "تعتيم الخلفية: " + p.getInt("dim", 20) + "%",
-      "بلور الصورة (أندرويد 12+): " + p.getInt("blur", 0), "الخلفية: " + p.getString("bg", "dynamic"),
-      "المدينة: " + p.getString("city", "El Oued"), "إظهار التطبيقات المخفية", "تصدير الإعدادات", "استيراد الإعدادات",
-      "حجم الساعة والتاريخ: " + p.getInt("clock", 24), "السماح بالوصول", "تجربة الأذان"}, (d, w) -> {
-      if (w == 0) next("focus", 120, 100, 110, 120, 130, 140);
-      if (w == 1) next("dim", 20, 0, 20, 40, 60, 80);
-      if (w == 2) next("blur", 0, 0, 10, 25);
-      if (w == 3) { String m = p.getString("bg", "dynamic"); p.edit().putString("bg", m.equals("dynamic") ? "image" : m.equals("image") ? "video" : "dynamic").apply(); }
-      if (w == 4) city();
-      if (w == 5) p.edit().remove("hidden").apply();
-      if (w == 6) export();
-      if (w == 7) restore();
-      if (w == 8) { next("clock", 24, 18, 24, 30, 36, 44); clock.setTextSize(p.getInt("clock", 24)); }
-      if (w == 9) access();
-      if (w == 10) startService(new Intent(this, Adhan.class).putExtra("name", "تجربة"));
+    choose(tr("إعدادات اللانشر", "Launcher settings", "Réglages du launcher"), new String[]{
+      tr("المظهر", "Appearance", "Apparence"), tr("الخلفية", "Background", "Arrière-plan"), tr("الأذان والمدينة", "Adhan and city", "Adhan et ville"),
+      tr("عام", "General", "Général"), "اللغة / Language / Langue"}, (d, w) -> section(w));
+  }
+
+  void section(int s) {
+    String mode = p.getString("bg", "auto");
+    String[] items;
+    if (s == 0) items = new String[]{tr("تكبير الفوكيس: ", "Focus zoom: ", "Zoom du focus : ") + p.getInt("focus", 120) + "%", tr("حجم الساعة والتاريخ: ", "Clock size: ", "Taille de l’horloge : ") + p.getInt("clock", 24)};
+    else if (s == 1) items = new String[]{tr("النوع: ", "Type: ", "Type : ") + (mode.equals("video") ? tr("فيديو", "video", "vidéo") : mode.equals("image") ? tr("صورة", "image", "image") : mode.equals("dynamic") ? tr("ديناميكي", "dynamic", "dynamique") : tr("تلقائي", "auto", "auto")),
+      tr("التعتيم: ", "Dim: ", "Assombrissement : ") + p.getInt("dim", 20) + "%", tr("بلور الصورة (أندرويد 12+): ", "Image blur (Android 12+): ", "Flou image (Android 12+) : ") + p.getInt("blur", 0)};
+    else if (s == 2) items = new String[]{tr("المدينة: ", "City: ", "Ville : ") + p.getString("city", "El Oued"), tr("تجربة الأذان", "Test adhan", "Tester l’adhan")};
+    else if (s == 3) items = new String[]{tr("إظهار التطبيقات المخفية", "Show hidden apps", "Afficher les applis masquées"), tr("السماح بالوصول", "Permissions", "Autorisations"),
+      tr("تصدير الإعدادات", "Export settings", "Exporter les réglages"), tr("استيراد الإعدادات", "Import settings", "Importer les réglages")};
+    else items = new String[]{"العربية", "English", "Français"};
+    AlertDialog dialog = new AlertDialog.Builder(this).setItems(items, (d, w) -> {
+      if (s == 0 && w == 0) next("focus", 120, 100, 110, 120, 130, 140);
+      if (s == 0 && w == 1) { next("clock", 24, 18, 24, 30, 36, 44); clock.setTextSize(p.getInt("clock", 24)); }
+      if (s == 1 && w == 0) { List<String> m = Arrays.asList("auto", "dynamic", "image", "video"); p.edit().putString("bg", m.get((m.indexOf(mode) + 1) % 4)).apply(); }
+      if (s == 1 && w == 1) next("dim", 20, 0, 20, 40, 60, 80);
+      if (s == 1 && w == 2) next("blur", 0, 0, 10, 25);
+      if (s == 2 && w == 0) city();
+      if (s == 2 && w == 1) startService(new Intent(this, Adhan.class));
+      if (s == 3 && w == 0) p.edit().remove("hidden").apply();
+      if (s == 3 && w == 1) access();
+      if (s == 3 && w == 2) export();
+      if (s == 3 && w == 3) restore();
+      if (s == 4) { p.edit().putString("lang", new String[]{"ar", "en", "fr"}[w]).apply(); recreate(); return; }
       background(); apps(0);
-      if (w < 4 || w == 8) settings();
-    });
+      if (s < 2) section(s);
+    }).create();
+    dialog.setOnCancelListener(d -> settings());
+    dialog.show();
   }
 
   void access() {
     boolean files = checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") == PackageManager.PERMISSION_GRANTED;
     boolean over = Settings.canDrawOverlays(this);
-    choose("السماح بالوصول", new String[]{(files ? "✓ " : "✗ ") + "الملفات", (over ? "✓ " : "✗ ") + "الظهور فوق التطبيقات"}, (d, w) -> {
+    choose(tr("السماح بالوصول", "Permissions", "Autorisations"), new String[]{(files ? "✓ " : "✗ ") + tr("الملفات", "Files", "Fichiers"), (over ? "✓ " : "✗ ") + tr("الظهور فوق التطبيقات", "Display over apps", "Superposition")}, (d, w) -> {
       if (w == 0) requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 2);
       else open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
     });
@@ -238,21 +271,21 @@ public class Main extends Activity {
 
   void city() {
     EditText e = new EditText(this); e.setSingleLine(); e.setText(p.getString("city", "El Oued"));
-    new AlertDialog.Builder(this).setTitle("المدينة (بالإنجليزية)").setView(e)
-      .setPositiveButton("حفظ", (d, w) -> { p.edit().putString("city", e.getText().toString().trim()).apply(); Adhan.cancel(this); timings = null; weatherText = ""; net(); }).show();
+    new AlertDialog.Builder(this).setTitle(tr("المدينة (بالإنجليزية)", "City (in English)", "Ville (en anglais)")).setView(e)
+      .setPositiveButton(tr("حفظ", "Save", "Enregistrer"), (d, w) -> { p.edit().putString("city", e.getText().toString().trim()).apply(); Adhan.cancel(this); timings = null; weatherText = ""; net(); }).show();
   }
 
   void export() {
-    try (FileWriter f = new FileWriter(new File(dir(), "settings.json"))) { f.write(new JSONObject(p.getAll()).toString()); toast("تم التصدير: settings.json"); }
-    catch (Exception e) { toast("فشل التصدير"); }
+    try (FileWriter f = new FileWriter(new File(dir(), "settings.json"))) { f.write(new JSONObject(p.getAll()).toString()); toast(tr("تم التصدير: settings.json", "Exported: settings.json", "Exporté : settings.json")); }
+    catch (Exception e) { toast(tr("فشل التصدير", "Export failed", "Échec de l’export")); }
   }
 
   void restore() {
     try (Scanner s = new Scanner(new File(dir(), "settings.json"), "UTF-8")) {
       JSONObject o = new JSONObject(s.useDelimiter("\\A").next()); SharedPreferences.Editor e = p.edit();
       for (Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); Object v = o.get(k); if (v instanceof Integer) e.putInt(k, (Integer)v); else e.putString(k, v.toString()); }
-      e.apply(); toast("تم الاستيراد"); net();
-    } catch (Exception e) { toast("لم أجد ملف settings.json صالحا"); }
+      e.apply(); toast(tr("تم الاستيراد", "Imported", "Importé")); net();
+    } catch (Exception e) { toast(tr("لم أجد ملف settings.json صالحا", "No valid settings.json found", "Aucun settings.json valide")); }
   }
 
   void voice() {
@@ -266,7 +299,7 @@ public class Main extends Activity {
     if (said == null || said.isEmpty()) return;
     String s = said.get(0).toLowerCase();
     for (Map.Entry<String,String> a : installed().entrySet()) if (s.contains(a.getValue().toLowerCase())) { open(launch(a.getKey())); return; }
-    toast("لم أجد تطبيقا باسم: " + s);
+    toast(tr("لم أجد تطبيقا باسم: ", "No app named: ", "Aucune appli nommée : ") + s);
   }
 
   final Runnable tick = new Runnable() { int n; public void run() {
@@ -282,7 +315,7 @@ public class Main extends Activity {
     String hm = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
     int k = 0; while (k < 5 && timings.optString(PRAYERS[k]).compareTo(hm) <= 0) k++;
     k %= 5;
-    info.setText(weatherText + "\nالصلاة القادمة: " + AR[k] + " " + timings.optString(PRAYERS[k]));
+    info.setText(weatherText + "\n" + tr("الصلاة القادمة: ", "Next prayer: ", "Prochaine prière : ") + prayer(this, PRAYERS[k]) + " " + timings.optString(PRAYERS[k]));
   }
 
   JSONObject get(String u) throws Exception {
@@ -298,18 +331,18 @@ public class Main extends Activity {
         String ll = "latitude=" + g.getDouble("latitude") + "&longitude=" + g.getDouble("longitude");
         JSONObject w = get("https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code&" + ll).getJSONObject("current");
         int code = w.getInt("weather_code");
-        String sky = code == 0 ? "☀ صحو" : code < 4 ? "⛅ غائم" : code < 50 ? "🌫 ضباب" : code >= 95 ? "⛈ عواصف رعدية" : code >= 71 && code <= 77 ? "❄ ثلج" : "🌧 مطر";
+        String sky = code == 0 ? tr("☀ صحو", "☀ Clear", "☀ Dégagé") : code < 4 ? tr("⛅ غائم", "⛅ Cloudy", "⛅ Nuageux") : code < 50 ? tr("🌫 ضباب", "🌫 Fog", "🌫 Brouillard") : code >= 95 ? tr("⛈ عواصف رعدية", "⛈ Storm", "⛈ Orage") : code >= 71 && code <= 77 ? tr("❄ ثلج", "❄ Snow", "❄ Neige") : tr("🌧 مطر", "🌧 Rain", "🌧 Pluie");
         String weather = city + "  " + Math.round(w.getDouble("temperature_2m")) + "°  " + sky;
         JSONObject today = null;
         for (int add = 0; add < 2; add++) {
           Calendar day = Calendar.getInstance(); day.add(Calendar.DATE, add);
           JSONObject t = get("https://api.aladhan.com/v1/timings/" + new SimpleDateFormat("dd-MM-yyyy", Locale.US).format(day.getTime()) + "?method=3&" + ll).getJSONObject("data").getJSONObject("timings");
           if (add == 0) today = t;
-          for (int i = 0; i < 5; i++) Adhan.schedule(this, add * 5 + i, day, t.getString(PRAYERS[i]), AR[i]);
+          for (int i = 0; i < 5; i++) Adhan.schedule(this, add * 5 + i, day, t.getString(PRAYERS[i]), PRAYERS[i]);
         }
         JSONObject now = today;
         h.post(() -> { timings = now; weatherText = weather; show(); });
-      } catch (Exception e) { h.post(() -> { if (timings == null) info.setText("تعذر جلب الطقس والمواقيت"); }); }
+      } catch (Exception e) { h.post(() -> { if (timings == null) info.setText(tr("تعذر جلب الطقس والمواقيت", "Could not load weather and prayer times", "Météo et horaires indisponibles")); }); }
     }).start();
   }
 }

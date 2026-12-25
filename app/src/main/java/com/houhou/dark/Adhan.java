@@ -40,19 +40,23 @@ public class Adhan extends Service {
   @Override public int onStartCommand(Intent i, int flags, int id) {
     if (Build.VERSION.SDK_INT >= 26) {
       getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("adhan", "Adhan", NotificationManager.IMPORTANCE_LOW));
-      startForeground(1, new Notification.Builder(this, "adhan").setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("الأذان").build());
+      startForeground(1, new Notification.Builder(this, "adhan").setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Adhan").build());
     }
     if (player != null) return START_NOT_STICKY;
     audio = getSystemService(AudioManager.class);
     paused = audio.isMusicActive();
     if (paused) key(KeyEvent.KEYCODE_MEDIA_PAUSE);
     audio.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
-    String name = i == null ? "" : i.getStringExtra("name");
-    cover("الله أكبر\nأذان " + name);
+    String key = i == null ? null : i.getStringExtra("name");
+    File sd = Environment.getExternalStorageDirectory();
+    File f = Main.find(new File(sd, "DarkLauncher/Music"), "mp3|m4a|ogg|wav|aac|flac");
+    if (f == null) f = Main.find(new File(sd, "Music/DarkLauncher"), "mp3|m4a|ogg|wav|aac|flac");
+    String text = Main.L(this, "الله أكبر", "Allahu Akbar", "Allahou Akbar") + "\n" + (key == null ? Main.L(this, "تجربة", "Test", "Essai") : Main.prayer(this, key));
+    if (f == null) text += "\n" + Main.L(this, "لم أجد ملف الصوت", "Sound file not found", "Fichier audio introuvable");
+    cover(text);
     try {
-      File f = new File(Environment.getExternalStorageDirectory(), "DarkLauncher/Music/takbeer.mp3");
       player = new MediaPlayer();
-      if (f.exists()) player.setDataSource(f.getPath()); else player.setDataSource(this, Settings.System.DEFAULT_NOTIFICATION_URI);
+      if (f != null) player.setDataSource(f.getPath()); else player.setDataSource(this, Settings.System.DEFAULT_NOTIFICATION_URI);
       player.prepare(); player.setOnCompletionListener(m -> stopSelf()); player.start();
       h.postDelayed(this::stopSelf, 60000);
     } catch (Exception e) { h.postDelayed(this::stopSelf, 8000); }
