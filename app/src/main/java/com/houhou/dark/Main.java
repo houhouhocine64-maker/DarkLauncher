@@ -23,7 +23,7 @@ public class Main extends Activity {
   SharedPreferences p; PackageManager pm; Handler h = new Handler(Looper.getMainLooper());
   FrameLayout root; ImageView image; VideoView video; View dim;
   LinearLayout row; TextView clock, info, label;
-  int color = BASE; String prayerText = "", weatherText = "";
+  int color = BASE, slideAt; String moving; View left, right; String prayerText = "", weatherText = "";
   JSONObject timings;
   static final String[] PRAYERS = {"Fajr","Dhuhr","Asr","Maghrib","Isha"}, AR = {"الفجر","الظهر","العصر","المغرب","العشاء"};
 
@@ -57,7 +57,10 @@ public class Main extends Activity {
     video.setOnErrorListener((m, a, c) -> { video.setVisibility(View.GONE); toast(tr("تعذر تشغيل الفيديو", "Cannot play this video", "Lecture vidéo impossible")); return true; });
     dim = new View(this);
     root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-    root.addView(image, -1, -1); root.addView(dim, -1, -1);
+    root.addView(image, -1, -1);
+    left = new View(this); right = new View(this); left.setBackgroundColor(Color.BLACK); right.setBackgroundColor(Color.BLACK);
+    root.addView(left, new FrameLayout.LayoutParams(0, -1, Gravity.LEFT)); root.addView(right, new FrameLayout.LayoutParams(0, -1, Gravity.RIGHT));
+    root.addView(dim, -1, -1);
 
     LinearLayout top = new LinearLayout(this); top.setOrientation(LinearLayout.VERTICAL);
     LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -85,8 +88,9 @@ public class Main extends Activity {
   @Override protected void onResume() { super.onResume(); dir().mkdirs(); new File(dir(), "Music").mkdirs(); clock.setTextSize(p.getInt("clock", 24)); background(); apps(0); tick.run(); net(); }
   File dir() { return new File(Environment.getExternalStorageDirectory(), "DarkLauncher"); }
   @Override public void onRequestPermissionsResult(int q, String[] a, int[] g) { dir().mkdirs(); new File(dir(), "Music").mkdirs(); background(); }
-  @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); video.stopPlayback(); }
-  @Override public void onBackPressed() {}
+  @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); h.removeCallbacks(slide); moving = null; video.stopPlayback(); }
+  @Override public void onBackPressed() { if (moving != null) { moving = null; toast("OK"); } }
+  @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); moving = null; apps(0); }
 
   TextView text(int size) { TextView v = new TextView(this); v.setTextSize(size); v.setTextColor(Color.WHITE); v.setShadowLayer(6, 0, 2, Color.BLACK); return v; }
 
@@ -130,7 +134,7 @@ public class Main extends Activity {
         int in = Build.VERSION.SDK_INT >= 26 && d instanceof AdaptiveIconDrawable ? -8 : 14;
         d.setBounds(in, in, 192 - in, 192 - in); d.draw(c);
         ImageView v = tile(all.get(pkg), tint(bm)); v.setImageBitmap(bm); v.setTag(pkg);
-        v.setOnClickListener(x -> open(launch(pkg)));
+        v.setOnClickListener(x -> { if (moving != null) { moving = null; toast("OK"); } else open(launch(pkg)); });
         v.setOnLongClickListener(x -> { menu(pkg, all.get(pkg)); return true; });
       } catch (Exception ignored) {}
     }
@@ -148,11 +152,26 @@ public class Main extends Activity {
     v.setFocusable(true); v.setBackground(shape(0x22FFFFFF, false)); v.setPadding(dp(3), dp(3), dp(3), dp(3));
     v.setOnFocusChangeListener((x, f) -> {
       float z = f ? p.getInt("focus", 120) / 100f : 1f;
-      x.animate().scaleX(z).scaleY(z).setDuration(150); x.setBackground(shape(f ? 0x44FFFFFF : 0x22FFFFFF, f));
+      x.animate().scaleX(z).scaleY(z).setDuration(150); if (f) {
+        GradientDrawable halo = shape(0, false), ring = shape(0x33FFFFFF, false);
+        halo.setStroke(dp(8), (c & 0xFFFFFF) | 0x66000000); ring.setStroke(dp(3), mix(c, Color.WHITE, 0.5f));
+        x.setBackground(new LayerDrawable(new Drawable[]{halo, ring}));
+        x.setRotation(0); x.animate().rotation(360).setDuration(600);
+      } else { x.setBackground(shape(0x22FFFFFF, false)); x.setRotation(0); }
       n.setVisibility(f ? View.VISIBLE : View.INVISIBLE);
       if (f) fade(mix(BASE, c, 0.24f));
     });
     v.setOnKeyListener((x, k, e) -> {
+      if (moving != null && moving.equals(x.getTag()) && (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+          List<String> order = list("fav"); int at = row.indexOfChild(cell), other = at + (k == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+          if (other >= 0 && other < row.getChildCount() - 1) {
+            String o = (String)((ViewGroup)row.getChildAt(other)).getChildAt(1).getTag();
+            Collections.swap(order, order.indexOf(moving), order.indexOf(o)); save("fav", order); apps(other);
+          }
+        }
+        return true;
+      }
       int i = row.indexOfChild(cell), last = row.getChildCount() - 1, to = -1;
       if (k == KeyEvent.KEYCODE_DPAD_RIGHT && i == last) to = 0;
       if (k == KeyEvent.KEYCODE_DPAD_LEFT && i == 0) to = last;
@@ -185,17 +204,29 @@ public class Main extends Activity {
     anim.start();
   }
 
+  final Runnable slide = () -> { slideAt++; background(); };
+
   void background() {
+    h.removeCallbacks(slide);
     String mode = p.getString("bg", "auto");
-    File img = find(dir(), "jpg|jpeg|png|webp"), vid = find(dir(), "mp4|mkv|webm|mov");
-    if (mode.equals("auto")) mode = vid != null ? "video" : img != null ? "image" : "dynamic";
+    String ext = mode.equals("image") ? "jpg|jpeg|png|webp" : mode.equals("video") ? "mp4|mkv|webm|mov" : "jpg|jpeg|png|webp|mp4|mkv|webm|mov";
+    List<File> media = new ArrayList<>(); File[] all = dir().listFiles();
+    if (all != null && !mode.equals("dynamic")) for (File f : all) if (f.isFile() && f.getName().toLowerCase().matches(".*\\.(" + ext + ")")) media.add(f);
+    Collections.sort(media);
     image.setVisibility(View.GONE); video.setVisibility(View.GONE); video.stopPlayback();
-    if (mode.equals("image") && img != null) {
-      BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true; BitmapFactory.decodeFile(img.getPath(), o);
-      o.inSampleSize = Math.max(1, o.outWidth / 1920); o.inJustDecodeBounds = false;
-      image.setImageBitmap(BitmapFactory.decodeFile(img.getPath(), o)); image.setVisibility(View.VISIBLE);
-    } else if (mode.equals("video") && vid != null) { video.setVisibility(View.VISIBLE); video.setVideoPath(vid.getPath()); video.start(); }
-    else if (!mode.equals("dynamic")) toast(tr("لا يوجد ملف في /sdcard/DarkLauncher أو لم تسمح بالوصول", "No file in /sdcard/DarkLauncher, or access not allowed", "Aucun fichier dans /sdcard/DarkLauncher, ou accès refusé"));
+    int side = 0;
+    if (!media.isEmpty()) {
+      File f = media.get(slideAt % media.size());
+      if (f.getName().toLowerCase().matches(".*\\.(mp4|mkv|webm|mov)")) { video.setVisibility(View.VISIBLE); video.setVideoPath(f.getPath()); video.start(); }
+      else {
+        BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true; BitmapFactory.decodeFile(f.getPath(), o);
+        o.inSampleSize = Math.max(1, o.outWidth / 1920); o.inJustDecodeBounds = false;
+        image.setImageBitmap(BitmapFactory.decodeFile(f.getPath(), o)); image.setVisibility(View.VISIBLE);
+      }
+      side = getResources().getDisplayMetrics().widthPixels * (100 - p.getInt("width", 80)) / 200;
+      if (media.size() > 1) h.postDelayed(slide, p.getInt("every", 30) * 1000L);
+    }
+    left.getLayoutParams().width = right.getLayoutParams().width = side; left.requestLayout(); right.requestLayout();
     if (Build.VERSION.SDK_INT >= 31) { int r = p.getInt("blur", 0); image.setRenderEffect(r == 0 ? null : RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)); }
     dim.setBackgroundColor(Color.argb(p.getInt("dim", 20) * 255 / 100, 0, 0, 0));
   }
@@ -203,12 +234,12 @@ public class Main extends Activity {
   void choose(String title, String[] items, DialogInterface.OnClickListener c) { new AlertDialog.Builder(this).setTitle(title).setItems(items, c).show(); }
 
   void menu(String pkg, String name) {
-    choose(name, new String[]{tr("نقل لليسار", "Move left", "Déplacer à gauche"), tr("نقل لليمين", "Move right", "Déplacer à droite"), tr("إخفاء", "Hide", "Masquer"), tr("إزالة من المفضلة", "Remove from favorites", "Retirer des favoris"), tr("إلغاء التثبيت", "Uninstall", "Désinstaller"), tr("مسح الكاش", "Clear cache", "Vider le cache")}, (d, w) -> {
+    choose(name, new String[]{tr("تحريك", "Move", "Déplacer"), tr("إخفاء", "Hide", "Masquer"), tr("إزالة من المفضلة", "Remove from favorites", "Retirer des favoris"), tr("إلغاء التثبيت", "Uninstall", "Désinstaller"), tr("مسح الكاش", "Clear cache", "Vider le cache")}, (d, w) -> {
       List<String> f = list("fav"); int i = f.indexOf(pkg);
-      if (w < 2) { int j = i + (w == 0 ? -1 : 1); if (j >= 0 && j < f.size()) { Collections.swap(f, i, j); save("fav", f); apps(j); } }
-      else if (w == 2) { List<String> x = list("hidden"); x.add(pkg); save("hidden", x); apps(i); }
-      else if (w == 3) { f.remove(pkg); save("fav", f); apps(i); }
-      else if (w == 4) open(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
+      if (w == 0) { moving = pkg; toast(tr("حرّك بالأسهم ثم OK", "Move with arrows, then OK", "Déplacez avec les flèches, puis OK")); }
+      else if (w == 1) { List<String> x = list("hidden"); x.add(pkg); save("hidden", x); apps(i); }
+      else if (w == 2) { f.remove(pkg); save("fav", f); apps(i); }
+      else if (w == 3) open(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
       else { toast(tr("اختر: مسح ذاكرة التخزين المؤقت", "Choose: Clear cache", "Choisissez : Vider le cache")); open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))); }
     });
   }
@@ -227,7 +258,9 @@ public class Main extends Activity {
   void settings() {
     choose(tr("إعدادات اللانشر", "Launcher settings", "Réglages du launcher"), new String[]{
       tr("المظهر", "Appearance", "Apparence"), tr("الخلفية", "Background", "Arrière-plan"), tr("الأذان والمدينة", "Adhan and city", "Adhan et ville"),
-      tr("عام", "General", "Général"), "اللغة / Language / Langue"}, (d, w) -> section(w));
+      tr("عام", "General", "Général"), "IPTV M3U", "اللغة / Language / Langue"}, (d, w) -> {
+      if (w == 4) open(new Intent(this, M3u.class)); else section(w == 5 ? 4 : w);
+    });
   }
 
   void section(int s) {
@@ -235,10 +268,12 @@ public class Main extends Activity {
     String[] items;
     if (s == 0) items = new String[]{tr("تكبير الفوكيس: ", "Focus zoom: ", "Zoom du focus : ") + p.getInt("focus", 120) + "%", tr("حجم الساعة والتاريخ: ", "Clock size: ", "Taille de l’horloge : ") + p.getInt("clock", 24)};
     else if (s == 1) items = new String[]{tr("النوع: ", "Type: ", "Type : ") + (mode.equals("video") ? tr("فيديو", "video", "vidéo") : mode.equals("image") ? tr("صورة", "image", "image") : mode.equals("dynamic") ? tr("ديناميكي", "dynamic", "dynamique") : tr("تلقائي", "auto", "auto")),
-      tr("التعتيم: ", "Dim: ", "Assombrissement : ") + p.getInt("dim", 20) + "%", tr("بلور الصورة (أندرويد 12+): ", "Image blur (Android 12+): ", "Flou image (Android 12+) : ") + p.getInt("blur", 0)};
+      tr("التعتيم: ", "Dim: ", "Assombrissement : ") + p.getInt("dim", 20) + "%", tr("بلور الصورة (أندرويد 12+): ", "Image blur (Android 12+): ", "Flou image (Android 12+) : ") + p.getInt("blur", 0),
+      tr("عرض الخلفية: ", "Background width: ", "Largeur du fond : ") + p.getInt("width", 80) + "%", tr("مدة التبديل: ", "Change every: ", "Changer toutes les : ") + p.getInt("every", 30) + " s"};
     else if (s == 2) items = new String[]{tr("المدينة: ", "City: ", "Ville : ") + p.getString("city", "El Oued"), tr("تجربة الأذان", "Test adhan", "Tester l’adhan")};
     else if (s == 3) items = new String[]{tr("إظهار التطبيقات المخفية", "Show hidden apps", "Afficher les applis masquées"), tr("السماح بالوصول", "Permissions", "Autorisations"),
-      tr("تصدير الإعدادات", "Export settings", "Exporter les réglages"), tr("استيراد الإعدادات", "Import settings", "Importer les réglages")};
+      tr("تصدير الإعدادات", "Export settings", "Exporter les réglages"), tr("استيراد الإعدادات", "Import settings", "Importer les réglages"),
+      tr("تعيين كلانشر أساسي", "Set as default launcher", "Définir comme lanceur par défaut")};
     else items = new String[]{"العربية", "English", "Français"};
     AlertDialog dialog = new AlertDialog.Builder(this).setItems(items, (d, w) -> {
       if (s == 0 && w == 0) next("focus", 120, 100, 110, 120, 130, 140);
@@ -252,6 +287,9 @@ public class Main extends Activity {
       if (s == 3 && w == 1) access();
       if (s == 3 && w == 2) export();
       if (s == 3 && w == 3) restore();
+      if (s == 1 && w == 3) next("width", 80, 70, 80, 90, 100);
+      if (s == 1 && w == 4) next("every", 30, 5, 10, 30, 60, 120, 300);
+      if (s == 3 && w == 4) open(new Intent(Settings.ACTION_HOME_SETTINGS));
       if (s == 4) { p.edit().putString("lang", new String[]{"ar", "en", "fr"}[w]).apply(); recreate(); return; }
       background(); apps(0);
       if (s < 2) section(s);

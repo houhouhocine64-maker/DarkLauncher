@@ -10,8 +10,9 @@
     <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent>
     <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
   </queries>
-  <application android:label="H_DL" android:icon="@drawable/ic" android:banner="@drawable/banner" android:requestLegacyExternalStorage="true">
+  <application android:label="H_DL" android:icon="@drawable/ic" android:banner="@drawable/banner" android:requestLegacyExternalStorage="true" android:usesCleartextTraffic="true" android:largeHeap="true">
     <service android:name=".Adhan"/>
+    <activity android:name=".M3u" android:screenOrientation="landscape" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"/>
     <activity android:name=".Main" android:exported="true" android:launchMode="singleTask"
       android:screenOrientation="landscape" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
       <intent-filter><action android:name="android.intent.action.MAIN"/>
